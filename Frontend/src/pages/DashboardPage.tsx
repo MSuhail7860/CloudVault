@@ -36,6 +36,8 @@ import {
   listSharesWithMe,
   updateSharePermission,
   downloadSharedFileForUser,
+  renameSharedFileForUser,
+  uploadSharedFileVersionForUser,
   revokeShareLink,
   listActivities,
   type ShareLink,
@@ -350,6 +352,9 @@ export default function DashboardPage() {
   const [sharedWithMeList, setSharedWithMeList] = useState<SharedWithMeItem[]>([]);
   const [sharedWithMeLoading, setSharedWithMeLoading] = useState(false);
   const [sharedWithMeError, setSharedWithMeError] = useState("");
+  const [sharedEditingId, setSharedEditingId] = useState<string | null>(null);
+  const sharedVersionInputRef = useRef<HTMLInputElement | null>(null);
+  const sharedVersionTargetRef = useRef<SharedWithMeItem | null>(null);
 
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [activitiesLoading, setActivitiesLoading] = useState(false);
@@ -1022,6 +1027,54 @@ export default function DashboardPage() {
     } catch (error) {
       console.error("Failed to download shared file:", error);
       notify("Could not download this shared file. Please try again.");
+    }
+  }
+
+  async function handleRenameSharedFileForUser(item: SharedWithMeItem) {
+    if (item.permission !== "EDIT") return;
+    const nextName = window.prompt("Rename shared file", item.file.name);
+    if (!nextName) return;
+
+    const trimmed = nextName.trim();
+    if (!trimmed || trimmed === item.file.name) return;
+
+    setSharedEditingId(item.id);
+    try {
+      await renameSharedFileForUser(item.id, trimmed);
+      await refreshSharedWithMe();
+      void loadRecentActivities();
+      notify(`Renamed shared file to "${trimmed}".`);
+    } catch (error) {
+      console.error("Failed to rename shared file:", error);
+      notify(getErrorMessage(error, "Could not rename this shared file."));
+    } finally {
+      setSharedEditingId(null);
+    }
+  }
+
+  async function handleSharedVersionFileSelected(
+    event: ChangeEvent<HTMLInputElement>,
+  ) {
+    const selectedFile = event.target.files?.[0];
+    const targetItem = sharedVersionTargetRef.current;
+    event.target.value = "";
+    sharedVersionTargetRef.current = null;
+
+    if (!selectedFile || !targetItem || targetItem.permission !== "EDIT") {
+      return;
+    }
+
+    setSharedEditingId(targetItem.id);
+    try {
+      await uploadSharedFileVersionForUser(targetItem.id, selectedFile);
+      await refreshSharedWithMe();
+      void loadRecentActivities();
+      notify(`Uploaded a new version of "${targetItem.file.name}".`);
+    } catch (error) {
+      console.error("Failed to upload shared file version:", error);
+      notify(getErrorMessage(error, "Could not upload a new version for this shared file."));
+    } finally {
+      setSharedEditingId(null);
     }
   }
 
@@ -2674,6 +2727,31 @@ export default function DashboardPage() {
                                   <Download size={15} />
                                   Download
                                 </button>
+                                {isEditor && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={sharedEditingId === item.id}
+                                      onClick={() => void handleRenameSharedFileForUser(item)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-100 disabled:opacity-50"
+                                    >
+                                      <Pencil size={15} />
+                                      Rename
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={sharedEditingId === item.id}
+                                      onClick={() => {
+                                        sharedVersionTargetRef.current = item;
+                                        sharedVersionInputRef.current?.click();
+                                      }}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-700 hover:bg-violet-100 disabled:opacity-50"
+                                    >
+                                      <Upload size={15} />
+                                      New version
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </div>
                           );
@@ -3968,6 +4046,12 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+      <input
+        ref={sharedVersionInputRef}
+        type="file"
+        className="hidden"
+        onChange={(event) => void handleSharedVersionFileSelected(event)}
+      />
     </div>
   );
 }

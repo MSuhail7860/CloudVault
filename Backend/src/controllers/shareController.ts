@@ -1,5 +1,6 @@
 import type { Response, NextFunction } from "express";
 import type { AuthenticatedRequest } from "../middleware/authMiddleware.js";
+import type { UploadRequest } from "../middleware/uploadMiddleware.js";
 import {
   createShareLink as createShareLinkService,
   listShareLinks as listShareLinksService,
@@ -9,6 +10,8 @@ import {
   revokeShareLink as revokeShareLinkService,
   getSharedFile as getSharedFileService,
   getSharedFileForUser as getSharedFileForUserService,
+  renameSharedFileForUser as renameSharedFileForUserService,
+  uploadSharedFileVersionForUser as uploadSharedFileVersionForUserService,
 } from "../services/shareService.js";
 
 export const createShareLink = async (
@@ -309,6 +312,99 @@ export const downloadSharedFileForUser = async (
     res.setHeader("Content-Length", bytes.byteLength);
     res.attachment(file.originalName);
     res.send(Buffer.from(bytes));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const renameSharedFileForUser = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    if (!req.userId) {
+      res.status(401).json({ success: false, message: "Authentication is required" });
+      return;
+    }
+
+    const shareId = req.params.shareId;
+    if (typeof shareId !== "string" || !shareId.trim()) {
+      res.status(400).json({ success: false, message: "A valid share ID is required" });
+      return;
+    }
+
+    const { name } = req.body ?? {};
+    if (typeof name !== "string") {
+      res.status(400).json({ success: false, message: "A new file name is required" });
+      return;
+    }
+
+    const file = await renameSharedFileForUserService({
+      shareId,
+      userId: req.userId,
+      newName: name,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Shared file renamed successfully",
+      data: file,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const uploadSharedFileVersionForUser = async (
+  req: UploadRequest & { uploadAbortSignal?: AbortSignal },
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    if (req.uploadAbortSignal?.aborted) {
+      if (!res.headersSent) {
+        res.status(408).json({
+          success: false,
+          message: "Upload request timed out",
+        });
+      }
+      return;
+    }
+
+    if (!req.userId) {
+      res.status(401).json({ success: false, message: "Authentication is required" });
+      return;
+    }
+
+    const shareId = req.params.shareId;
+    if (typeof shareId !== "string" || !shareId.trim()) {
+      res.status(400).json({ success: false, message: "A valid share ID is required" });
+      return;
+    }
+
+    if (!req.file) {
+      res.status(400).json({
+        success: false,
+        message: "A file is required. Use the multipart field 'file'.",
+      });
+      return;
+    }
+
+    const result = await uploadSharedFileVersionForUserService({
+      shareId,
+      userId: req.userId,
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      buffer: req.file.buffer,
+      abortSignal: req.uploadAbortSignal,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: "New shared file version uploaded successfully",
+      data: result,
+    });
   } catch (error) {
     next(error);
   }

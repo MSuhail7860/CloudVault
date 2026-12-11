@@ -7,6 +7,7 @@ vi.mock("../../config/database.js", () => ({
     },
     file: {
       findFirst: vi.fn(),
+      update: vi.fn(),
     },
     shareLink: {
       create: vi.fn(),
@@ -25,8 +26,17 @@ vi.mock("../storageService.js", () => ({
   downloadObject: vi.fn(),
 }));
 
+vi.mock("../fileService.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../fileService.js")>();
+  return {
+    ...actual,
+    uploadFileVersion: vi.fn(),
+  };
+});
+
 import { prisma } from "../../config/database.js";
 import { downloadObject } from "../storageService.js";
+import { uploadFileVersion } from "../fileService.js";
 import {
   createShareLink,
   getSharedFile,
@@ -34,12 +44,15 @@ import {
   listShareLinks,
   listSharesCreatedByMe,
   listSharesWithMe,
+  renameSharedFileForUser,
+  uploadSharedFileVersionForUser,
   updateSharePermission,
   revokeShareLink,
 } from "../shareService.js";
 
 const db = vi.mocked(prisma);
 const mockDownloadObject = vi.mocked(downloadObject);
+const mockUploadFileVersion = vi.mocked(uploadFileVersion);
 
 describe("shareService", () => {
   beforeEach(() => {
@@ -726,6 +739,125 @@ describe("shareService", () => {
         where: { id: "link-1" },
         data: { permission: "EDIT" },
         select: expect.any(Object),
+      });
+    });
+  });
+
+  describe("renameSharedFileForUser", () => {
+    it("rejects VIEW recipients with 403", async () => {
+      vi.mocked(db.shareLink.findFirst).mockResolvedValue({
+        id: "share-1",
+        permission: "VIEW",
+        file: { id: "file-1", ownerId: "owner-1", name: "doc.txt" },
+      } as never);
+
+      await expect(
+        renameSharedFileForUser({
+          shareId: "share-1",
+          userId: "recipient-1",
+          newName: "renamed.txt",
+        }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      expect(db.file.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects unavailable or expired shares with 404", async () => {
+      vi.mocked(db.shareLink.findFirst).mockResolvedValue(null);
+
+      await expect(
+        renameSharedFileForUser({
+          shareId: "share-1",
+          userId: "recipient-1",
+          newName: "renamed.txt",
+        }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it("renames the shared file when recipient has EDIT permission", async () => {
+      vi.mocked(db.shareLink.findFirst).mockResolvedValue({
+        id: "share-1",
+        permission: "EDIT",
+        file: { id: "file-1", ownerId: "owner-1", name: "doc.txt" },
+      } as never);
+      vi.mocked(db.file.update).mockResolvedValue({
+        id: "file-1",
+        name: "renamed.txt",
+        originalName: "renamed.txt",
+        mimeType: "text/plain",
+        size: BigInt(12),
+        folderId: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as never);
+
+      const renamed = await renameSharedFileForUser({
+        shareId: "share-1",
+        userId: "recipient-1",
+        newName: "  renamed.txt  ",
+      });
+
+      expect(renamed.name).toBe("renamed.txt");
+      expect(renamed.size).toBe("12");
+      expect(db.file.update).toHaveBeenCalledWith({
+        where: { id: "file-1" },
+        data: { name: "renamed.txt", originalName: "renamed.txt" },
+        select: expect.any(Object),
+      });
+      expect(db.$executeRaw).toHaveBeenCalledWith(expect.anything(), "owner-1");
+    });
+  });
+
+  describe("uploadSharedFileVersionForUser", () => {
+    it("rejects VIEW recipients with 403", async () => {
+      vi.mocked(db.shareLink.findFirst).mockResolvedValue({
+        id: "share-1",
+        permission: "VIEW",
+        file: { id: "file-1", ownerId: "owner-1", name: "doc.txt" },
+      } as never);
+
+      await expect(
+        uploadSharedFileVersionForUser({
+          shareId: "share-1",
+          userId: "recipient-1",
+          originalName: "v2.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("v2"),
+        }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      expect(mockUploadFileVersion).not.toHaveBeenCalled();
+    });
+
+    it("delegates to uploadFileVersion with actorUserId when recipient has EDIT permission", async () => {
+      vi.mocked(db.shareLink.findFirst).mockResolvedValue({
+        id: "share-1",
+        permission: "EDIT",
+        file: { id: "file-1", ownerId: "owner-1", name: "doc.txt" },
+      } as never);
+      mockUploadFileVersion.mockResolvedValue({
+        version: { id: "ver-1", version: 1, mimeType: "text/plain", size: "5", createdAt: new Date() },
+        file: { id: "file-1", name: "v2.txt", originalName: "v2.txt", mimeType: "text/plain", size: "2", updatedAt: new Date() },
+      } as never);
+
+      const buffer = Buffer.from("v2");
+      await uploadSharedFileVersionForUser({
+        shareId: "share-1",
+        userId: "recipient-1",
+        originalName: "v2.txt",
+        mimeType: "text/plain",
+        buffer,
+      });
+
+      expect(mockUploadFileVersion).toHaveBeenCalledWith({
+        fileId: "file-1",
+        ownerId: "owner-1",
+        actorUserId: "recipient-1",
+        shareId: "share-1",
+        originalName: "v2.txt",
+        mimeType: "text/plain",
+        buffer,
+        abortSignal: undefined,
       });
     });
   });

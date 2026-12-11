@@ -4,6 +4,7 @@ import { AppError } from "../utils/AppError.js";
 import { downloadObject } from "./storageService.js";
 import { logActivity } from "./activityService.js";
 import { withActiveAccountLock } from "./accountLifecycleService.js";
+import { uploadFileVersion, validateFileName } from "./fileService.js";
 
 interface CreateShareLinkInput {
   fileId: string;
@@ -510,4 +511,159 @@ export const getSharedFileForUser = async ({
     permission: share.permission,
     object,
   };
+};
+
+const resolveRecipientShareForEdit = async ({
+  shareId,
+  userId,
+}: {
+  shareId: string;
+  userId: string;
+}) => {
+  const now = new Date();
+
+  const share = await prisma.shareLink.findFirst({
+    where: {
+      id: shareId,
+      revokedAt: null,
+      OR: [
+        { expiresAt: null },
+        { expiresAt: { gt: now } },
+      ],
+      file: {
+        deletedAt: null,
+        owner: { accountStatus: "ACTIVE" },
+      },
+      sharedWithId: userId,
+      sharedWith: {
+        is: {
+          emailVerifiedAt: { not: null },
+          accountStatus: "ACTIVE",
+        },
+      },
+    },
+    select: {
+      id: true,
+      permission: true,
+      file: {
+        select: {
+          id: true,
+          ownerId: true,
+          name: true,
+        },
+      },
+    },
+  });
+
+  if (!share) {
+    throw new AppError("Shared file not found or access has expired", 404);
+  }
+
+  if (share.permission !== "EDIT") {
+    throw new AppError("You do not have permission to edit this shared file", 403);
+  }
+
+  return share;
+};
+
+// Rename a shared file when the recipient holds an active EDIT share.
+export const renameSharedFileForUser = async ({
+  shareId,
+  userId,
+  newName,
+}: {
+  shareId: string;
+  userId: string;
+  newName: string;
+}) => {
+  const normalizedName = validateFileName(newName);
+  const share = await resolveRecipientShareForEdit({ shareId, userId });
+
+  const updatedFile = await withActiveAccountLock(share.file.ownerId, async (tx) => {
+    const now = new Date();
+    const activeShare = await tx.shareLink.findFirst({
+      where: {
+        id: share.id,
+        sharedWithId: userId,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        file: {
+          id: share.file.id,
+          deletedAt: null,
+          owner: { accountStatus: "ACTIVE" },
+        },
+      },
+      select: {
+        id: true,
+        permission: true,
+      },
+    });
+
+    if (!activeShare) {
+      throw new AppError("Shared file not found or access has expired", 404);
+    }
+
+    if (activeShare.permission !== "EDIT") {
+      throw new AppError("You do not have permission to edit this shared file", 403);
+    }
+
+    return tx.file.update({
+      where: { id: share.file.id },
+      data: { name: normalizedName, originalName: normalizedName },
+      select: {
+        id: true,
+        name: true,
+        originalName: true,
+        mimeType: true,
+        size: true,
+        folderId: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  });
+
+  void logActivity({
+    userId,
+    action: "FILE_RENAMED",
+    resourceType: "FILE",
+    resourceId: updatedFile.id,
+    resourceName: updatedFile.name,
+    details: { via: "shared_edit", shareId },
+  });
+
+  return {
+    ...updatedFile,
+    size: updatedFile.size.toString(),
+  };
+};
+
+// Upload a new version for a shared file when the recipient holds an active EDIT share.
+export const uploadSharedFileVersionForUser = async ({
+  shareId,
+  userId,
+  originalName,
+  mimeType,
+  buffer,
+  abortSignal,
+}: {
+  shareId: string;
+  userId: string;
+  originalName: string;
+  mimeType: string;
+  buffer: Buffer;
+  abortSignal?: AbortSignal;
+}) => {
+  const share = await resolveRecipientShareForEdit({ shareId, userId });
+
+  return uploadFileVersion({
+    fileId: share.file.id,
+    ownerId: share.file.ownerId,
+    actorUserId: userId,
+    shareId,
+    originalName,
+    mimeType,
+    buffer,
+    abortSignal,
+  });
 };

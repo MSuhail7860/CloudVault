@@ -97,6 +97,8 @@ interface FileTrashInput {
 interface UploadFileVersionInput {
   fileId: string;
   ownerId: string;
+  actorUserId?: string;
+  shareId?: string;
   originalName: string;
   mimeType: string;
   buffer: Buffer;
@@ -523,13 +525,8 @@ export const downloadFileVersion = async ({
   };
 };
 
-// Rename an active file.
-export const renameFile = async ({
-  fileId,
-  ownerId,
-  newName,
-}: RenameFileInput) => {
-  const normalizedName = newName.trim();
+export const validateFileName = (rawName: string): string => {
+  const normalizedName = rawName.trim();
 
   if (!normalizedName) {
     throw new AppError("File name cannot be empty", 400);
@@ -548,6 +545,17 @@ export const renameFile = async ({
   ) {
     throw new AppError("File name contains invalid characters", 400);
   }
+
+  return normalizedName;
+};
+
+// Rename an active file.
+export const renameFile = async ({
+  fileId,
+  ownerId,
+  newName,
+}: RenameFileInput) => {
+  const normalizedName = validateFileName(newName);
 
   const updatedFile = await withActiveAccountLock(ownerId, async (tx) => {
     const file = await tx.file.findFirst({
@@ -748,6 +756,8 @@ export const restoreFileFromTrash = async ({
 export const uploadFileVersion = async ({
   fileId,
   ownerId,
+  actorUserId,
+  shareId,
   originalName,
   mimeType,
   buffer,
@@ -823,6 +833,36 @@ export const uploadFileVersion = async ({
         throw new AppError("File not found", 404);
       }
 
+      if (shareId !== undefined || actorUserId !== undefined) {
+        if (!shareId || !actorUserId) {
+          throw new AppError("Shared file authorization is invalid", 403);
+        }
+
+        const now = new Date();
+        const activeShare = await tx.shareLink.findFirst({
+          where: {
+            id: shareId,
+            fileId,
+            createdById: ownerId,
+            sharedWithId: actorUserId,
+            revokedAt: null,
+            OR: [
+              { expiresAt: null },
+              { expiresAt: { gt: now } },
+            ],
+          },
+          select: { permission: true },
+        });
+
+        if (!activeShare) {
+          throw new AppError("Shared file not found or access has expired", 404);
+        }
+
+        if (activeShare.permission !== "EDIT") {
+          throw new AppError("You do not have permission to edit this shared file", 403);
+        }
+      }
+
       const latestVersion = await tx.fileVersion.findFirst({
         where: { fileId },
         orderBy: { version: "desc" },
@@ -891,12 +931,15 @@ export const uploadFileVersion = async ({
     });
 
     void logActivity({
-      userId: ownerId,
+      userId: actorUserId ?? ownerId,
       action: "FILE_VERSION_CREATED",
       resourceType: "FILE",
       resourceId: file.id,
       resourceName: file.name,
-      details: { version: result.version.version },
+      details: {
+        version: result.version.version,
+        ...(actorUserId && actorUserId !== ownerId ? { via: "shared_edit" } : {}),
+      },
     });
 
     return {

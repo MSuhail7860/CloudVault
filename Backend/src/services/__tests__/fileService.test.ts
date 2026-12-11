@@ -18,6 +18,10 @@ vi.mock("../../config/database.js", () => ({
       findMany: vi.fn(),
       findFirst: vi.fn(),
     },
+    shareLink: {
+      findFirst: vi.fn(),
+      update: vi.fn(),
+    },
     storageObjectTask: {
       create: vi.fn(),
       deleteMany: vi.fn(),
@@ -63,6 +67,11 @@ import {
   restoreFileVersion,
   downloadFileVersion,
 } from "../fileService.js";
+import {
+  revokeShareLink,
+  updateSharePermission,
+  uploadSharedFileVersionForUser,
+} from "../shareService.js";
 
 const db = vi.mocked(prisma);
 const enqueueFileProcessing = vi.mocked(enqueueFileProcessingJob);
@@ -94,6 +103,54 @@ const appError = async (
 ) => {
   const error = await promise.catch((caught: unknown) => caught);
   expect(error).toMatchObject({ message, statusCode });
+};
+
+const createDeferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+
+  return { promise, resolve };
+};
+
+type SharedUploadTestState = {
+  permission: "EDIT" | "VIEW";
+  revokedAt: Date | null;
+  expiresAt: Date | null;
+};
+
+const configureSharedUploadShare = (state: SharedUploadTestState) => {
+  vi.mocked(db.shareLink.findFirst).mockImplementation((async () => {
+    if (
+      state.revokedAt ||
+      (state.expiresAt && state.expiresAt.getTime() <= Date.now())
+    ) {
+      return null;
+    }
+
+    return {
+      id: "share-1",
+      permission: state.permission,
+      revokedAt: state.revokedAt,
+      expiresAt: state.expiresAt,
+      file: { id: fileId, ownerId, name: "report.pdf" },
+    } as never;
+  }) as never);
+
+  vi.mocked(db.shareLink.update).mockImplementation((async ({
+    data,
+  }: { data: Record<string, unknown> }) => {
+    Object.assign(state, data);
+    return {
+      id: "share-1",
+      fileId,
+      permission: state.permission,
+      revokedAt: state.revokedAt,
+      expiresAt: state.expiresAt,
+      updatedAt: new Date(),
+    } as never;
+  }) as never);
 };
 
 beforeEach(() => {
@@ -747,6 +804,9 @@ describe("uploadFileVersion", () => {
         create: vi.fn().mockResolvedValue({ id: "reservation-1" }),
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      shareLink: {
+        findFirst: vi.fn().mockResolvedValue({ permission: "EDIT" }),
+      },
       $executeRaw: vi.fn().mockResolvedValue(1),
     };
 
@@ -760,9 +820,27 @@ describe("uploadFileVersion", () => {
     const result = await uploadFileVersion({
       fileId,
       ownerId,
+      actorUserId: "recipient-1",
+      shareId: "share-1",
       originalName: "report.pdf",
       mimeType: "application/pdf",
       buffer,
+    });
+
+    expect(tx.$executeRaw).toHaveBeenCalledWith(expect.anything(), ownerId);
+    expect(tx.shareLink.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: "share-1",
+        fileId,
+        createdById: ownerId,
+        sharedWithId: "recipient-1",
+        revokedAt: null,
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: expect.any(Date) } },
+        ],
+      },
+      select: { permission: true },
     });
 
     expect(storageUpload).toHaveBeenCalledWith(
@@ -799,6 +877,216 @@ describe("uploadFileVersion", () => {
     expect(result.version.version).toBe(2);
     expect(result.version.size).toBe(previousSize.toString());
     expect(result.file.size).toBe(newSize.toString());
+  });
+
+  it("allows a direct owner upload without share revalidation", async () => {
+    const buffer = Buffer.from("%PDF-1.7\nowner update");
+    const previousSize = BigInt(1024);
+
+    vi.mocked(db.file.findFirst).mockResolvedValue({
+      id: fileId,
+      storageKey,
+      mimeType: "application/pdf",
+      size: previousSize,
+    } as never);
+    vi.mocked(db.fileVersion.findFirst).mockResolvedValue({ version: 1 } as never);
+    vi.mocked(db.fileVersion.create).mockResolvedValue({
+      id: "version-2",
+      version: 2,
+      mimeType: "application/pdf",
+      size: previousSize,
+      createdAt: new Date(),
+    } as never);
+    vi.mocked(db.file.update).mockResolvedValue({
+      id: fileId,
+      name: "report.pdf",
+      originalName: "report.pdf",
+      mimeType: "application/pdf",
+      size: BigInt(buffer.length),
+      updatedAt: new Date(),
+    } as never);
+    storageUpload.mockResolvedValue(undefined);
+
+    await uploadFileVersion({
+      fileId,
+      ownerId,
+      originalName: "report.pdf",
+      mimeType: "application/pdf",
+      buffer,
+    });
+
+    expect(db.shareLink.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rejects an upload when the share is revoked during storage upload", async () => {
+    const uploadStarted = createDeferred();
+    const resumeUpload = createDeferred();
+    const buffer = Buffer.from("%PDF-1.7\nrevoked update");
+    const previousSize = BigInt(1024);
+    const shareState: SharedUploadTestState = {
+      permission: "EDIT",
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+
+    vi.mocked(db.file.findFirst).mockResolvedValue({
+      id: fileId,
+      storageKey,
+      mimeType: "application/pdf",
+      size: previousSize,
+    } as never);
+    configureSharedUploadShare(shareState);
+    storageUpload.mockImplementation(async () => {
+      uploadStarted.resolve();
+      await resumeUpload.promise;
+    });
+
+    const uploadPromise = uploadSharedFileVersionForUser({
+      shareId: "share-1",
+      userId: "recipient-1",
+      originalName: "report.pdf",
+      mimeType: "application/pdf",
+      buffer,
+    });
+
+    await uploadStarted.promise;
+    const revoked = await revokeShareLink({
+      shareLinkId: "share-1",
+      ownerId,
+    });
+    expect(revoked.revokedAt).toBeInstanceOf(Date);
+    resumeUpload.resolve();
+
+    await appError(
+      uploadPromise,
+      "Shared file not found or access has expired",
+      404,
+    );
+
+    expect(db.fileVersion.create).not.toHaveBeenCalled();
+    expect(db.file.update).not.toHaveBeenCalled();
+    expect(db.storageObjectTask.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.storageObjectTask.updateMany).toHaveBeenCalledWith({
+      where: { id: "reservation-1", status: "UPLOADING" },
+      data: {
+        status: "PENDING_CLEANUP",
+        leaseUntil: null,
+        nextAttemptAt: expect.any(Date),
+      },
+    });
+  });
+
+  it("rejects an upload when EDIT is downgraded during storage upload", async () => {
+    const uploadStarted = createDeferred();
+    const resumeUpload = createDeferred();
+    const buffer = Buffer.from("%PDF-1.7\ndowngraded update");
+    const previousSize = BigInt(1024);
+    const shareState: SharedUploadTestState = {
+      permission: "EDIT",
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+
+    vi.mocked(db.file.findFirst).mockResolvedValue({
+      id: fileId,
+      storageKey,
+      mimeType: "application/pdf",
+      size: previousSize,
+    } as never);
+    configureSharedUploadShare(shareState);
+    storageUpload.mockImplementation(async () => {
+      uploadStarted.resolve();
+      await resumeUpload.promise;
+    });
+
+    const uploadPromise = uploadSharedFileVersionForUser({
+      shareId: "share-1",
+      userId: "recipient-1",
+      originalName: "report.pdf",
+      mimeType: "application/pdf",
+      buffer,
+    });
+
+    await uploadStarted.promise;
+    const updated = await updateSharePermission({
+      shareLinkId: "share-1",
+      ownerId,
+      permission: "VIEW",
+    });
+    expect(updated.permission).toBe("VIEW");
+    resumeUpload.resolve();
+
+    await appError(
+      uploadPromise,
+      "You do not have permission to edit this shared file",
+      403,
+    );
+
+    expect(db.fileVersion.create).not.toHaveBeenCalled();
+    expect(db.file.update).not.toHaveBeenCalled();
+    expect(db.storageObjectTask.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.storageObjectTask.updateMany).toHaveBeenCalledWith({
+      where: { id: "reservation-1", status: "UPLOADING" },
+      data: {
+        status: "PENDING_CLEANUP",
+        leaseUntil: null,
+        nextAttemptAt: expect.any(Date),
+      },
+    });
+  });
+
+  it("rejects an upload when the share expires during storage upload", async () => {
+    const uploadStarted = createDeferred();
+    const resumeUpload = createDeferred();
+    const buffer = Buffer.from("%PDF-1.7\nexpired update");
+    const previousSize = BigInt(1024);
+    const shareState: SharedUploadTestState = {
+      permission: "EDIT",
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+
+    vi.mocked(db.file.findFirst).mockResolvedValue({
+      id: fileId,
+      storageKey,
+      mimeType: "application/pdf",
+      size: previousSize,
+    } as never);
+    configureSharedUploadShare(shareState);
+    storageUpload.mockImplementation(async () => {
+      uploadStarted.resolve();
+      await resumeUpload.promise;
+    });
+
+    const uploadPromise = uploadSharedFileVersionForUser({
+      shareId: "share-1",
+      userId: "recipient-1",
+      originalName: "report.pdf",
+      mimeType: "application/pdf",
+      buffer,
+    });
+
+    await uploadStarted.promise;
+    shareState.expiresAt = new Date(Date.now() - 1);
+    resumeUpload.resolve();
+
+    await appError(
+      uploadPromise,
+      "Shared file not found or access has expired",
+      404,
+    );
+
+    expect(db.fileVersion.create).not.toHaveBeenCalled();
+    expect(db.file.update).not.toHaveBeenCalled();
+    expect(db.storageObjectTask.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.storageObjectTask.updateMany).toHaveBeenCalledWith({
+      where: { id: "reservation-1", status: "UPLOADING" },
+      data: {
+        status: "PENDING_CLEANUP",
+        leaseUntil: null,
+        nextAttemptAt: expect.any(Date),
+      },
+    });
   });
 
   it("rejects a missing or inaccessible file", async () => {

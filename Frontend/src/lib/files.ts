@@ -553,6 +553,40 @@ export async function downloadSharedFileForUser(shareId: string): Promise<Blob> 
   return response.data as Blob;
 }
 
+export async function renameSharedFileForUser(
+  shareId: string,
+  name: string,
+): Promise<CloudFile> {
+  const response = await api.patch<ApiResponse<CloudFile>>(
+    `/shares/with-me/${encodeURIComponent(shareId)}/rename`,
+    { name },
+  );
+
+  return response.data.data;
+}
+
+export async function uploadSharedFileVersionForUser(
+  shareId: string,
+  file: File,
+): Promise<{ version: FileVersion; file: CloudFile }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const response = await api.post<
+    ApiResponse<{ version: FileVersion; file: CloudFile }>
+  >(
+    `/shares/with-me/${encodeURIComponent(shareId)}/versions`,
+    formData,
+    {
+      headers: {
+        "Content-Type": "multipart/form-data",
+      },
+    },
+  );
+
+  return response.data.data;
+}
+
 export async function listActivities(
   page = 1,
   limit = 10,

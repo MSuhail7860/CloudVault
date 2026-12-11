@@ -7,8 +7,11 @@ import {
   updateSharePermission,
   revokeShareLink,
   downloadSharedFileForUser,
+  renameSharedFileForUser,
+  uploadSharedFileVersionForUser,
 } from "../../controllers/shareController.js";
 import { authenticate } from "../../middleware/authMiddleware.js";
+import { upload, uploadAdmission } from "../../middleware/uploadMiddleware.js";
 
 const router = Router();
 
@@ -23,6 +26,17 @@ router.get("/with-me", listSharesWithMe);
 
 // GET /api/v1/shares/with-me/:shareId/download
 router.get("/with-me/:shareId/download", downloadSharedFileForUser);
+
+// PATCH /api/v1/shares/with-me/:shareId/rename
+router.patch("/with-me/:shareId/rename", renameSharedFileForUser);
+
+// POST /api/v1/shares/with-me/:shareId/versions
+router.post(
+  "/with-me/:shareId/versions",
+  uploadAdmission,
+  upload.single("file"),
+  uploadSharedFileVersionForUser,
+);
 
 // GET /api/v1/shares
 router.get("/", listSharesCreatedByMe);
