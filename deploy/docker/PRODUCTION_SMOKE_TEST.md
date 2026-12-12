@@ -21,9 +21,9 @@ Before initiating any application traffic, verify that all external services rep
 
 2. **API Readiness Probe**:
    ```sh
-   curl -fsS https://<production-domain>/api/v1/health
+      curl -fsS https://<production-domain>/api/v1/health/ready
    ```
-   *Expected result*: HTTP 200 `{"success": true, "message": "Database and server are healthy"}`.
+   *Expected result*: HTTP 200 `{"success":true,"data":{"status":"ready"}}`.
 
 3. **Production Container Health**:
    ```sh
@@ -77,7 +77,7 @@ Execute the following sequential test cases using a test browser session or API 
 ### Step 2.7: Secure Sharing
 1. Generate a share link for `smoke-file.txt` with `VIEW` permissions.
 2. Open the share link in an incognito browser window without authenticating.
-3. Confirm file preview is visible.
+3. Confirm the browser successfully downloads `smoke-file.txt` and that the downloaded file can be opened.
 4. Revoke the share link from the dashboard: confirm subsequent incognito visits return HTTP 404/410.
 
 ### Step 2.8: Trash, Restoration & Permanent Deletion

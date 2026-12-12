@@ -40,6 +40,23 @@ Automated E2E tests isolate rate-limiting buckets per test client identity using
 
 ## Backup and recovery
 
+### Proposed backup policy
+
+The following targets are policy proposals, not measured guarantees:
+
+- **Database and object backup frequency:** daily, with an on-demand backup before schema changes or recovery operations.
+- **Database retention:** retain 30 daily backups, 12 monthly backups, and at least one pre-migration backup.
+- **Object-storage retention:** retain the same 30-day minimum recovery window and enforce lifecycle rules on off-site storage.
+- **Off-site copy:** store an encrypted copy in a separately administered location, isolated from local Docker data and application credentials.
+- **Encryption:** protect backups at rest and in transit with approved encryption; an HMAC authenticates manifest integrity but does not encrypt backup contents.
+- **HMAC key:** store the key in a separate secret manager or hardware-backed secret store, outside backup directories. Require at least 32 bytes, mode `0600`, rotation planning, and tested key recovery.
+- **Integrity schedule:** verify every completed backup immediately and run scheduled SHA-256/HMAC verification for retained backups.
+- **Recovery test schedule:** perform an isolated restore and application-level download test at least quarterly, and after backup/recovery tooling changes.
+- **Proposed RPO:** 24 hours for normal operation, or a shorter interval if off-site backup execution is scheduled more frequently.
+- **Proposed RTO:** 4 hours for operator-reviewed recovery and application verification.
+
+These targets are not measured SLAs. Actual RPO/RTO depends on backup frequency, off-site transfer time, provider recovery time, operator availability, and restoration verification.
+
 Backups are created from the local `cloudvault-app-docker` project. Restore is restricted to the separate `cloudvault-app-recovery` project; it never restores into the source local project. The recovery project has its own database, Redis, MinIO volumes, networks, loopback-only ports, and mail-capture directory. PostgreSQL and MinIO are not atomic as a pair: the database is restored in one transaction, then objects are copied and checked. A failed operation after database commit leaves previously running API/worker services stopped.
 
 ### Create and verify a backup
@@ -152,6 +169,40 @@ CloudVault enforces a strict architectural separation between runtime connection
 
 The validator rejects development mode, enabled test isolation, missing/placeholder secrets, short/equal JWT secrets, wildcard or non-HTTPS CORS origins, local/non-TLS database or Redis endpoints, non-HTTPS S3 endpoints, missing Resend/storage configuration, and non-loopback or internal-service host port exposure. It validates configuration structure and values only; it does not prove credentials work, check provider account status, or establish TLS/network reachability. Put TLS termination and the public hostname at a separately managed edge proxy and forward only to the loopback frontend port. No production secrets belong in Compose, Dockerfiles, source control, or this example file.
 
+### Proposed low-cost production architecture
+
+The following architecture is a preparation recommendation, not an active deployment:
+
+- **Frontend:** Deploy the Vite build to a static host with HTTPS and SPA fallback routing. When the frontend is separate from the API, set the build-time `VITE_API_BASE_URL` to the API's HTTPS `/api/v1` origin; when using the checked-in Compose frontend proxy, keep the same-origin `/api/v1` value.
+- **Backend and worker:** Deploy the existing Node 24 Docker runtime as two long-lived services: API and BullMQ worker. Do not run the worker as a serverless function that may suspend between jobs. Render currently publishes a 512 MB paid service at $7/month; its free services are explicitly not for production. A low-cost Docker VM is another valid home for the checked-in Compose topology.
+- **Database:** Continue using the existing Neon project. Use the pooled URL for API/worker runtime traffic and the direct unpooled URL only for the migration service. Neon Free currently provides a six-hour history window, one manual snapshot, no uptime SLA, and limited compute/storage; those are plan limitations, not production recovery guarantees.
+- **Redis:** Use an Upstash Fixed 250 MB database as the low-cost baseline ($10/month at the time of this assessment). It provides TLS, durable storage, disabled eviction by default (the BullMQ-compatible behavior), 50 GB monthly bandwidth, and a 10,000-ops/sec limit. Do not select Upstash Free: its 500K monthly command allowance is predictably tight for three continuously running BullMQ workers. Upstash's production add-on is separately priced and should be considered if multi-zone HA, SLA, or provider metrics are required.
+- **Object storage:** Continue using the existing Filebase S3-compatible bucket. Keep bucket versioning disabled because CloudVault account deletion deletes physical objects.
+- **Email:** Use Resend only after a real sending domain is verified. Transactional email cannot use an arbitrary public sender address for unrestricted production delivery.
+- **Edge and CORS:** Terminate HTTPS at the frontend/backend edge, set `FRONTEND_URL` to the exact HTTPS frontend origin, and keep `TRUST_PROXY_HOPS` equal to the real trusted proxy chain.
+- **Secrets:** Inject production secrets only into the platform runtime environment or secret manager. Do not add real secrets to Compose, Dockerfiles, source control, or provider previews.
+
+### Provider constraints
+
+- Render supports Docker services, background workers, static sites, and Key Value, but free compute may sleep and is explicitly not for production. Paid API/worker capacity is required for a persistent worker.
+- Railway supports Docker services and managed Redis, but the free tier sleeps services after inactivity and is unsuitable for a continuously polling worker.
+- Fly.io supports Docker API and worker Machines and offers low-cost usage-based compute, but a worker, Redis, volumes, and public networking must be provisioned and operated with billing awareness.
+- Vercel is suitable for the React/Vite frontend but is not a compatible home for the persistent BullMQ worker. Use Vercel or a static host only for the frontend, and deploy API/worker separately.
+- Cloudflare Pages is suitable for the frontend, but Cloudflare Workers cannot directly replace the existing Express API/long-lived BullMQ worker without an architectural rewrite.
+- Upstash documents native BullMQ support over the Redis protocol. The selected Fixed plan is preferred over the Free tier for this workload; confirm the database region, endpoint, credentials, plan features, and provider telemetry during deployment.
+
+The recommendation is based on the current provider documentation: [Upstash Redis pricing](https://upstash.com/pricing/redis), [Upstash BullMQ integration](https://upstash.com/docs/redis/integrations/bullmq), [Upstash eviction behavior](https://upstash.com/docs/redis/features/eviction), [BullMQ production guidance](https://docs.bullmq.io/guide/going-to-production), and [Render pricing](https://render.com/pricing). No provider resources or credentials have been created by this repository workflow.
+
+## Production blockers
+
+Do not deploy while any of the following remains unresolved:
+
+1. `FRONTEND_URL` is a placeholder and must be replaced by the actual HTTPS frontend origin.
+2. `EMAIL_FROM` is unverified and must use an address at a verified owned domain.
+3. The recommended Upstash database has not been provisioned or live-tested with TLS, authentication, reconnects, BullMQ jobs, and worker health.
+4. The provider and public hostname have not been selected.
+5. Production account deletion and email smoke tests require disposable production-side accounts and explicit approval.
+
 ## Operational and disaster-recovery requirements
 
 Before public operation, provision and independently test:
@@ -165,3 +216,5 @@ Before public operation, provision and independently test:
 * Periodic restoration drills, application-level verification, and incident ownership/runbooks.
 
 The local backup scripts do not encrypt archives, upload off-site, rotate or expire old backups, configure managed-service retention, or provide monitoring/alerting. Use independently managed encryption at rest and in transit, off-site copies, strict access controls, and recovery-key escrow. A successful local restore is not evidence of production readiness or disaster-recovery readiness. No managed PostgreSQL, managed Redis, production S3, real email delivery, public TLS, secret manager, encrypted off-site backup, monitoring, or alerting integration is configured or tested by this repository workflow.
+
+The readiness endpoints are available for deployment probes: `/api/v1/health/ready` checks PostgreSQL, Redis, and object storage; the worker exposes `/health/ready` on its private health port only after all three BullMQ workers, recurring schedulers, and startup recovery are ready. The Prometheus rules in `prometheus-alerts.yaml` are not an alerting service: production still needs a Prometheus probe/metrics source, Alertmanager or an equivalent delivery path, an operator contact, and queue/backlog metrics wiring.

@@ -3,6 +3,7 @@ import {
   readIntegrationEnvironment,
   toChildEnvironment,
 } from "./integration/integrationEnvironment.js";
+import { INTEGRATION_TEST_TIMEOUT_MS } from "./integration/integrationTimeout.js";
 
 const variableNames = [
   "INTEGRATION_DATABASE_URL",
@@ -44,6 +45,10 @@ afterEach(() => {
 });
 
 describe("integration environment validation", () => {
+  it("allows enough time for isolated integration operations", () => {
+    expect(INTEGRATION_TEST_TIMEOUT_MS).toBe(30_000);
+  });
+
   it("accepts only the dedicated local service configuration", () => {
     setSafeEnvironment();
 
@@ -123,6 +128,8 @@ describe("integration environment validation", () => {
     expect(childEnvironment.S3_ENDPOINT).toBe(
       process.env.INTEGRATION_S3_ENDPOINT,
     );
+    expect(childEnvironment.NODE_ENV).toBe("test");
     expect(childEnvironment.INTEGRATION_ALLOW_REMOTE).toBe("false");
+    expect(childEnvironment.DATABASE_URL_UNPOOLED).toBeUndefined();
   });
 });

@@ -56,6 +56,17 @@ const loadQueues = async () => {
   return import("../queues.js");
 };
 
+const createDeferred = <T>() => {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+
+  return { promise, resolve, reject };
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
 
@@ -230,8 +241,68 @@ describe("enqueueFileProcessingJob", () => {
     expect(mockProcessFileJob).toHaveBeenCalledWith({
       fileId: "file-789",
     });
+    expect(mockProcessFileJob).toHaveBeenCalledTimes(1);
 
     immediateSpy.mockRestore();
+  });
+
+  it("does not use inline fallback when a timed-out enqueue later resolves", async () => {
+    vi.useFakeTimers();
+    const deferred = createDeferred<{ id: string }>();
+    mockQueueAdd.mockReturnValue(deferred.promise);
+
+    try {
+      const queues = await loadQueues();
+      const enqueue = queues.enqueueFileProcessingJob("file-timeout");
+
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(enqueue).resolves.toBeUndefined();
+      expect(mockProcessFileJob).not.toHaveBeenCalled();
+
+      deferred.resolve({ id: "late-job" });
+      await deferred.promise;
+      expect(mockProcessFileJob).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles a late enqueue rejection without inline fallback", async () => {
+    vi.useFakeTimers();
+    const deferred = createDeferred<{ id: string }>();
+    mockQueueAdd.mockReturnValue(deferred.promise);
+
+    try {
+      const queues = await loadQueues();
+      const enqueue = queues.enqueueFileProcessingJob("file-late-rejection");
+
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(enqueue).resolves.toBeUndefined();
+      expect(mockProcessFileJob).not.toHaveBeenCalled();
+
+      deferred.reject(new Error("late Redis failure"));
+      await expect(deferred.promise).rejects.toThrow("late Redis failure");
+      expect(mockProcessFileJob).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not use inline fallback when a file enqueue never resolves", async () => {
+    vi.useFakeTimers();
+    const deferred = createDeferred<{ id: string }>();
+    mockQueueAdd.mockReturnValue(deferred.promise);
+
+    try {
+      const queues = await loadQueues();
+      const enqueue = queues.enqueueFileProcessingJob("file-never-resolves");
+
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(enqueue).resolves.toBeUndefined();
+      expect(mockProcessFileJob).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -288,6 +359,65 @@ describe("enqueueCleanupJob", () => {
     expect(mockProcessCleanupJob).toHaveBeenCalledTimes(1);
 
     immediateSpy.mockRestore();
+  });
+
+  it("does not use inline fallback when a timed-out cleanup enqueue later resolves", async () => {
+    vi.useFakeTimers();
+    const deferred = createDeferred<{ id: string }>();
+    mockQueueAdd.mockReturnValue(deferred.promise);
+
+    try {
+      const queues = await loadQueues();
+      const enqueue = queues.enqueueCleanupJob();
+
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(enqueue).resolves.toBeUndefined();
+      expect(mockProcessCleanupJob).not.toHaveBeenCalled();
+
+      deferred.resolve({ id: "late-cleanup-job" });
+      await deferred.promise;
+      expect(mockProcessCleanupJob).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles a late cleanup enqueue rejection without inline fallback", async () => {
+    vi.useFakeTimers();
+    const deferred = createDeferred<{ id: string }>();
+    mockQueueAdd.mockReturnValue(deferred.promise);
+
+    try {
+      const queues = await loadQueues();
+      const enqueue = queues.enqueueCleanupJob();
+
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(enqueue).resolves.toBeUndefined();
+      expect(mockProcessCleanupJob).not.toHaveBeenCalled();
+
+      deferred.reject(new Error("late Redis failure"));
+      await expect(deferred.promise).rejects.toThrow("late Redis failure");
+      expect(mockProcessCleanupJob).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not use inline fallback when a cleanup enqueue never resolves", async () => {
+    vi.useFakeTimers();
+    const deferred = createDeferred<{ id: string }>();
+    mockQueueAdd.mockReturnValue(deferred.promise);
+
+    try {
+      const queues = await loadQueues();
+      const enqueue = queues.enqueueCleanupJob();
+
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(enqueue).resolves.toBeUndefined();
+      expect(mockProcessCleanupJob).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("enqueues account deletion jobs without treating them as completed", async () => {

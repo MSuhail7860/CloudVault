@@ -5,6 +5,7 @@ import { downloadObject } from "./storageService.js";
 import { logActivity } from "./activityService.js";
 import { withActiveAccountLock } from "./accountLifecycleService.js";
 import { uploadFileVersion, validateFileName } from "./fileService.js";
+import { isValidEmailAddress } from "../utils/emailAddress.js";
 
 interface CreateShareLinkInput {
   fileId: string;
@@ -48,8 +49,7 @@ export const createShareLink = async ({
 
     if (sharedWithEmail) {
       normalizedEmail = sharedWithEmail.trim().toLowerCase();
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(normalizedEmail)) {
+      if (!isValidEmailAddress(normalizedEmail)) {
         throw new AppError("A valid recipient email address is required", 400);
       }
 

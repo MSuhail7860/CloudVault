@@ -17,6 +17,7 @@ import {
   createStoredVersion,
   createTestUser,
 } from "./testHelpers.js";
+import { INTEGRATION_TEST_TIMEOUT_MS } from "./integrationTimeout.js";
 
 const configuredBucket = process.env.S3_BUCKET;
 
@@ -85,5 +86,5 @@ describe("S3-compatible account-deletion cleanup", () => {
     await expect(
       prisma.user.findUnique({ where: { id: owner.id } }),
     ).resolves.toBeNull();
-  });
+  }, INTEGRATION_TEST_TIMEOUT_MS);
 });

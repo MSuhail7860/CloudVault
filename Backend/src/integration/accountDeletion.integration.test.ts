@@ -28,6 +28,7 @@ import {
   createTestUser,
   deferred,
 } from "./testHelpers.js";
+import { INTEGRATION_TEST_TIMEOUT_MS } from "./integrationTimeout.js";
 
 describe("account deletion with PostgreSQL and S3", () => {
   beforeAll(async () => {
@@ -127,7 +128,7 @@ describe("account deletion with PostgreSQL and S3", () => {
     await expect(
       prisma.user.findUnique({ where: { id: externalOwner.id } }),
     ).resolves.not.toBeNull();
-  });
+  }, INTEGRATION_TEST_TIMEOUT_MS);
 
   it("serializes deletion after an earlier lifecycle lock and blocks later reservations", async () => {
     const owner = await createTestUser();

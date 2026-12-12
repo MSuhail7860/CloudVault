@@ -63,6 +63,7 @@ export interface CloudFile {
   folderId: string | null;
   createdAt: string;
   updatedAt: string;
+  processingStatus?: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
 }
 
 export interface FileVersion {
@@ -585,6 +586,42 @@ export async function uploadSharedFileVersionForUser(
   );
 
   return response.data.data;
+}
+
+export function buildShareUrl(
+  token: string,
+  options?: {
+    apiBaseUrl?: string;
+    publicBaseUrl?: string;
+    origin?: string;
+  },
+): string {
+  const rawApiBase =
+    options?.apiBaseUrl ??
+    import.meta.env.VITE_API_BASE_URL ??
+    "http://localhost:8000/api/v1";
+  const normalizedApiBase = rawApiBase.trim().replace(/\/+$/, "");
+  const encodedToken = encodeURIComponent(token);
+
+  if (/^https?:\/\//i.test(normalizedApiBase)) {
+    return `${normalizedApiBase}/shared/${encodedToken}`;
+  }
+
+  const rawOrigin =
+    options?.publicBaseUrl ??
+    (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined) ??
+    options?.origin ??
+    (typeof window !== "undefined" ? window.location.origin : "");
+  const normalizedOrigin = rawOrigin.trim().replace(/\/+$/, "");
+  const normalizedPath = normalizedApiBase.startsWith("/")
+    ? normalizedApiBase
+    : `/${normalizedApiBase}`;
+
+  if (normalizedOrigin) {
+    return `${normalizedOrigin}${normalizedPath}/shared/${encodedToken}`;
+  }
+
+  return `${normalizedPath}/shared/${encodedToken}`;
 }
 
 export async function listActivities(

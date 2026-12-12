@@ -46,7 +46,7 @@ try {
   );
   run(
     resolve("node_modules/vitest/vitest.mjs"),
-    ["run", "src/integration"],
+    ["run", "--config", "vitest.integration.config.ts", "src/integration"],
     childEnvironment,
   );
 } catch (error) {

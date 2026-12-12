@@ -143,6 +143,7 @@ export const toChildEnvironment = (
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     DATABASE_URL: environment.databaseUrl,
+    NODE_ENV: "test",
     REDIS_ENABLED: "true",
     REDIS_URL: environment.redisUrl,
     S3_ENDPOINT: environment.s3Endpoint,

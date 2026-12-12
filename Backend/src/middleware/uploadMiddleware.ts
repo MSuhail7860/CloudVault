@@ -19,6 +19,7 @@ const storage = multer.memoryStorage();
 
 export const upload = multer({
   storage,
+  preservePath: true,
   limits: {
     fileSize: MAX_FILE_SIZE,
     files: 1,

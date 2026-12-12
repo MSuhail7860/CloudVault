@@ -277,6 +277,7 @@ export const uploadFile = async ({
           size: true,
           folderId: true,
           createdAt: true,
+          processingStatus: true,
         },
       }).then(async (createdFile) => {
         if (abortSignal?.aborted) {
@@ -393,6 +394,7 @@ export const listFiles = async ({
         folderId: true,
         createdAt: true,
         updatedAt: true,
+        processingStatus: true,
       },
     }),
     prisma.file.count({ where }),

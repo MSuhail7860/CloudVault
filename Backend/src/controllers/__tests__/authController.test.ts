@@ -85,6 +85,19 @@ describe("authController", () => {
     });
   });
 
+  it("rejects malformed email addresses before calling the registration service", async () => {
+    const response = createResponse();
+
+    await register(
+      { body: { email: "not-an-email", password: "example-password" } } as never,
+      response as never,
+      vi.fn(),
+    );
+
+    expect(response.statusCode).toBe(400);
+    expect(mocks.registerUser).not.toHaveBeenCalled();
+  });
+
   it("requires a password when consuming the verification token", async () => {
     const response = createResponse();
 

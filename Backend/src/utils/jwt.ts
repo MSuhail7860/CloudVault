@@ -1,5 +1,6 @@
 
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 
 const accessSecret = process.env.JWT_ACCESS_SECRET;
@@ -57,6 +58,7 @@ export async function createRefreshToken(
   return new SignJWT({ type: "refresh", sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
+    .setJti(randomUUID())
     .setIssuedAt()
     .setExpirationTime("7d")
     .sign(refreshKey);

@@ -5,6 +5,7 @@ import { useNavigate, useOutletContext } from "react-router-dom";
 import { logoutUser } from "../lib/auth";
 import type { ProtectedRouteContext } from "../components/ProtectedRoute";
 import TextPreview from "./TextPreview";
+import FileActionMenu from "../components/FileActionMenu";
 import {
   listFiles,
   listFilesPage,
@@ -38,6 +39,7 @@ import {
   downloadSharedFileForUser,
   renameSharedFileForUser,
   uploadSharedFileVersionForUser,
+  buildShareUrl,
   revokeShareLink,
   listActivities,
   type ShareLink,
@@ -70,7 +72,6 @@ import {
   Home,
   Link2,
   Menu,
-  MoreVertical,
   Pencil,
   Plus,
   RefreshCw,
@@ -283,6 +284,10 @@ export default function DashboardPage() {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [folderPath, setFolderPath] = useState<CloudFolder[]>([]);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [fileActionLoadingKeys, setFileActionLoadingKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const fileActionInFlightRef = useRef<Set<string>>(new Set());
   const [folderDialog, setFolderDialog] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [moveDialogFile, setMoveDialogFile] = useState<FileItem | null>(null);
@@ -330,6 +335,29 @@ export default function DashboardPage() {
   const [versionUploading, setVersionUploading] = useState(false);
   const [versionRestoringId, setVersionRestoringId] = useState<string | null>(null);
   const versionUploadRef = useRef<HTMLInputElement>(null);
+
+  function runFileAction(
+    actionKey: string,
+    action: () => Promise<unknown>,
+  ): void {
+    if (fileActionInFlightRef.current.has(actionKey)) return;
+
+    fileActionInFlightRef.current.add(actionKey);
+    setFileActionLoadingKeys((current) =>
+      new Set(current).add(actionKey),
+    );
+
+    void Promise.resolve()
+      .then(action)
+      .finally(() => {
+        fileActionInFlightRef.current.delete(actionKey);
+        setFileActionLoadingKeys((current) => {
+          const next = new Set(current);
+          next.delete(actionKey);
+          return next;
+        });
+      });
+  }
 
   const uploadRef = useRef<HTMLInputElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -964,13 +992,7 @@ export default function DashboardPage() {
         shareRecipientEmail || null,
       );
 
-      const apiBaseUrl =
-        import.meta.env.VITE_API_BASE_URL ??
-        "http://localhost:8000/api/v1";
-
-      const normalizedBaseUrl = apiBaseUrl.replace(/\/+$/, "");
-      const shareUrl =
-        `${normalizedBaseUrl}/shared/${encodeURIComponent(result.token)}`;
+      const shareUrl = buildShareUrl(result.token);
 
       setCreatedShareUrl(shareUrl);
       await refreshShareLinks();
@@ -1938,7 +1960,7 @@ export default function DashboardPage() {
       {notice && (
         <div
           role="status"
-          className="fixed right-5 top-5 z-[70] flex max-w-[calc(100vw-2.5rem)] items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-xl"
+          className="fixed right-5 top-5 z-40 flex max-w-[calc(100vw-2.5rem)] items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-xl"
         >
           <CheckCircle2 size={18} className="shrink-0 text-emerald-400" />
           <span>{notice}</span>
@@ -1955,7 +1977,7 @@ export default function DashboardPage() {
       {uploads.length > 0 && (
         <section
           aria-label="Upload status"
-          className="fixed bottom-5 right-5 z-[70] max-h-[50vh] w-[min(24rem,calc(100vw-2.5rem))] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl"
+          className="fixed bottom-5 right-5 z-40 max-h-[50vh] w-[min(24rem,calc(100vw-2.5rem))] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl"
         >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900">
@@ -2706,7 +2728,7 @@ export default function DashboardPage() {
                                   </p>
                                 </div>
                               </div>
-                              <div className="flex shrink-0 items-center gap-2">
+                              <div className="flex shrink-0 flex-wrap items-center gap-2">
                                 <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${isEditor ? "bg-violet-50 text-violet-700" : "bg-emerald-50 text-emerald-700"}`}>
                                   {isEditor ? "Editor" : "Viewer"}
                                 </span>
@@ -3088,122 +3110,188 @@ export default function DashboardPage() {
                                   {file.size}
                                 </td>
                                 <td className="px-4 py-3.5">
-                                  <div className="relative">
-                                    <button
-                                      onClick={() =>
-                                        setOpenMenuId((current) =>
-                                          current === file.id ? null : file.id,
-                                        )
-                                      }
-                                      className="rounded-lg p-2 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                                      aria-label={`More actions for ${file.name}`}
-                                      aria-expanded={openMenuId === file.id}
-                                    >
-                                      <MoreVertical size={18} />
-                                    </button>
-
-                                    {openMenuId === file.id && (
-                                      <div className="absolute right-0 top-full z-20 mt-1 min-w-48 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-                                        {file.type !== "Folder" ? (
-                                          <>
-                                            {(file.mimeType.startsWith("image/") ||
-                                              file.mimeType === "application/pdf" ||
-                                              file.mimeType.startsWith("text/") ||
-                                              [
-                                                "application/json",
-                                                "application/xml",
-                                                "application/javascript",
-                                                "application/x-yaml",
-                                                "application/yaml",
-                                                "application/markdown",
-                                              ].includes(file.mimeType)) && (
-                                              <button
-                                                onClick={() => void handlePreview(file)}
-                                                disabled={previewLoadingId === file.id}
-                                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                                              >
-                                                <Eye size={16} />
-                                                {previewLoadingId === file.id ? "Loading preview…" : "Preview"}
-                                              </button>
-                                            )}
-                                            <button
-                                              onClick={() => void handleDownload(file.id, file.name)}
-                                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                                            >
-                                              <Download size={16} />
-                                              Download
-                                            </button>
-                                            <button
-                                              onClick={() => void handleOpenVersions(file)}
-                                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                                            >
-                                              <History size={16} />
-                                              Version History
-                                            </button>
-                                            <button
-                                              onClick={() => {
-                                                setOpenMenuId(null);
-                                                setShareDialogFile(file);
-                                                setShareExpiry("never");
-                                                setCreatedShareUrl("");
-                                              }}
-                                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                                            >
-                                              <Share2 size={16} />
-                                              Share link
-                                            </button>
-                                            <button
-                                              onClick={() => void handleRename(file.id, file.name)}
-                                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                                            >
-                                              <Pencil size={16} />
-                                              Rename
-                                            </button>
-                                            <button
-                                              onClick={() => void handleOpenMoveDialog(file)}
-                                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                                            >
-                                              <Folder size={16} />
-                                              Move file
-                                            </button>
-                                            <button
-                                              onClick={() => void handleMoveToTrash(file.id, file.name)}
-                                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
-                                            >
-                                              <Trash size={16} />
-                                              Move to Trash
-                                            </button>
-                                          </>
-                                          ) : (
-                                            <>
-                                              <button
-                                                onClick={() => void handleRenameFolder(file.id, file.name)}
-                                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                                              >
-                                                <Pencil size={16} />
-                                                Rename
-                                              </button>
-                                              <button
-                                                onClick={() => void handleOpenMoveDialog(file)}
-                                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                                              >
-                                                <Folder size={16} />
-                                                Move folder
-                                              </button>
-                                              <button
-                                                onClick={() =>
-                                                  void handleDeleteFolder(file.id, file.name)
-                                                }
-                                                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
-                                              >
-                                                <Trash size={16} />
-                                                Delete folder
-                                              </button>
-                                            </>
-                                          )}
-                                      </div>
+                                  <FileActionMenu
+                                    isOpen={openMenuId === file.id}
+                                    onToggle={() =>
+                                      setOpenMenuId((current) =>
+                                        current === file.id ? null : file.id,
+                                      )
+                                    }
+                                    onClose={() => setOpenMenuId(null)}
+                                    buttonLabel={`More actions for ${file.name}`}
+                                  >
+                                    {file.type !== "Folder" ? (
+                                      <>
+                                        {(file.mimeType.startsWith("image/") ||
+                                          file.mimeType === "application/pdf" ||
+                                          file.mimeType.startsWith("text/") ||
+                                          [
+                                            "application/json",
+                                            "application/xml",
+                                            "application/javascript",
+                                            "application/x-yaml",
+                                            "application/yaml",
+                                            "application/markdown",
+                                          ].includes(file.mimeType)) && (
+                                          <button
+                                            role="menuitem"
+                                            data-action-key="preview"
+                                            onClick={() =>
+                                              runFileAction(
+                                                `${file.id}:preview`,
+                                                () => handlePreview(file),
+                                              )
+                                            }
+                                            disabled={
+                                              previewLoadingId === file.id ||
+                                              fileActionLoadingKeys.has(`${file.id}:preview`)
+                                            }
+                                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                          >
+                                            <Eye size={16} />
+                                            {previewLoadingId === file.id ? "Loading preview…" : "Preview"}
+                                          </button>
+                                        )}
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="download"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:download`,
+                                              () => handleDownload(file.id, file.name),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:download`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <Download size={16} />
+                                          Download
+                                        </button>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="versions"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:versions`,
+                                              () => handleOpenVersions(file),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:versions`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <History size={16} />
+                                          Version History
+                                        </button>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="share"
+                                          onClick={() => {
+                                            setOpenMenuId(null);
+                                            setShareDialogFile(file);
+                                            setShareExpiry("never");
+                                            setCreatedShareUrl("");
+                                          }}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <Share2 size={16} />
+                                          Share link
+                                        </button>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="rename"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:rename`,
+                                              () => handleRename(file.id, file.name),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:rename`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <Pencil size={16} />
+                                          Rename
+                                        </button>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="move"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:move`,
+                                              () => handleOpenMoveDialog(file),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:move`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <Folder size={16} />
+                                          Move file
+                                        </button>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="trash"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:trash`,
+                                              () => handleMoveToTrash(file.id, file.name),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:trash`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
+                                        >
+                                          <Trash size={16} />
+                                          Move to Trash
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="rename"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:rename`,
+                                              () => handleRenameFolder(file.id, file.name),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:rename`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <Pencil size={16} />
+                                          Rename
+                                        </button>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="move"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:move`,
+                                              () => handleOpenMoveDialog(file),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:move`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                                        >
+                                          <Folder size={16} />
+                                          Move folder
+                                        </button>
+                                        <button
+                                          role="menuitem"
+                                          data-action-key="delete"
+                                          onClick={() =>
+                                            runFileAction(
+                                              `${file.id}:delete`,
+                                              () => handleDeleteFolder(file.id, file.name),
+                                            )
+                                          }
+                                          disabled={fileActionLoadingKeys.has(`${file.id}:delete`)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
+                                        >
+                                          <Trash size={16} />
+                                          Delete folder
+                                        </button>
+                                      </>
                                     )}
-                                  </div>
+                                  </FileActionMenu>
                                 </td>
                               </tr>
                             );

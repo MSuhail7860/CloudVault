@@ -18,6 +18,42 @@ const ACCOUNT_DELETION_RECOVERY_SCHEDULER_ID =
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // Every hour
 const ACCOUNT_DELETION_RECOVERY_INTERVAL_MS = 5 * 60 * 1000;
 const ACCOUNT_DELETION_ENQUEUE_TIMEOUT_MS = 3000;
+const QUEUE_ENQUEUE_TIMEOUT_MS = 3000;
+
+class QueueEnqueueTimeoutError extends Error {
+  constructor() {
+    super("Queue enqueue timed out");
+    this.name = "QueueEnqueueTimeoutError";
+  }
+}
+
+const withQueueEnqueueTimeout = async <T>(
+  operation: Promise<T>,
+): Promise<"enqueued" | "timed_out"> => {
+  let timeoutId: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(
+      () => reject(new QueueEnqueueTimeoutError()),
+      QUEUE_ENQUEUE_TIMEOUT_MS,
+    );
+    timeoutId.unref();
+  });
+
+  try {
+    await Promise.race([operation, timeout]);
+    return "enqueued";
+  } catch (error) {
+    if (!(error instanceof QueueEnqueueTimeoutError)) throw error;
+
+    // A timeout does not tell us whether Redis accepted the job. Observe a
+    // later rejection, but do not run the processor inline and risk a
+    // duplicate when the original enqueue eventually succeeds.
+    void operation.catch(() => undefined);
+    return "timed_out";
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+};
 
 export const getFileProcessingQueue = (): Queue | null => {
   if (fileProcessingQueue) return fileProcessingQueue;
@@ -115,9 +151,16 @@ export const enqueueFileProcessingJob = async (
 
   if (queue) {
     try {
-      await queue.add("process-file", { fileId }, {
-        jobId: `file-${fileId}`,
-      });
+      const outcome = await withQueueEnqueueTimeout(
+        queue.add(
+          "process-file",
+          { fileId },
+          {
+            jobId: `file-${fileId}`,
+          },
+        ),
+      );
+      if (outcome === "timed_out") return;
       return;
     } catch (error) {
       console.warn(
@@ -139,9 +182,16 @@ export const enqueueCleanupJob = async (): Promise<void> => {
 
   if (queue) {
     try {
-      await queue.add("run-cleanup", {}, {
-        jobId: `cleanup-${Date.now()}`,
-      });
+      const outcome = await withQueueEnqueueTimeout(
+        queue.add(
+          "run-cleanup",
+          {},
+          {
+            jobId: `cleanup-${Date.now()}`,
+          },
+        ),
+      );
+      if (outcome === "timed_out") return;
       return;
     } catch (error) {
       console.warn(

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Backend API for CloudVault",
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
@@ -10,7 +13,7 @@
     "worker": "tsx src/jobs/worker.ts",
     "storage:preflight": "tsx src/scripts/validateStorageVersioning.ts",
     "test": "vitest run --config vitest.unit.config.ts",
-    "test:watch": "vitest",
+    "test:watch": "vitest --config vitest.unit.config.ts",
     "test:integration": "tsx src/integration/runIntegration.ts",
     "test:e2e": "tsx src/integration/runBrowserE2E.ts",
     "account-deletion:requeue": "tsx src/scripts/requeueFailedAccountDeletion.ts",
@@ -35,6 +38,7 @@
   },
   "overrides": {
     "deepmerge-ts": "^8.0.2",
+    "effect": "3.22.5",
     "mysql2": "^3.24.5"
   },
   "devDependencies": {

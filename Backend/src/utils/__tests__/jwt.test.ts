@@ -46,5 +46,9 @@ describe("JWT session epochs", () => {
     await expect(
       verifyRefreshToken(await createRefreshToken("user-123", 4)),
     ).resolves.toEqual({ userId: "user-123", sessionVersion: 4 });
+
+    const firstRefreshToken = await createRefreshToken("user-123", 4);
+    const secondRefreshToken = await createRefreshToken("user-123", 4);
+    expect(firstRefreshToken).not.toBe(secondRefreshToken);
   });
 });

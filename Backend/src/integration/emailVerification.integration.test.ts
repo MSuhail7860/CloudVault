@@ -8,6 +8,7 @@ import {
   verifyEmailAddress,
 } from "../services/authService.js";
 import { takeCapturedVerificationEmails } from "../services/emailService.js";
+import { INTEGRATION_TEST_TIMEOUT_MS } from "./integrationTimeout.js";
 
 const registeredEmails = new Set<string>();
 
@@ -153,5 +154,5 @@ describe("email verification with PostgreSQL", () => {
       .post("/api/v1/auth/refresh")
       .send({ refreshToken: relogin.body.data.refreshToken });
     expect(staleRefresh.status).toBe(401);
-  });
+  }, INTEGRATION_TEST_TIMEOUT_MS);
 });

@@ -15,6 +15,7 @@ import {
 } from "../services/authService.js";
 import { requestAccountDeletion } from "../services/accountDeletionService.js";
 import { enqueueAccountDeletionJob } from "../jobs/queues.js";
+import { isValidEmailAddress } from "../utils/emailAddress.js";
 
 export const getMe = async (
   req: AuthenticatedRequest,
@@ -62,7 +63,7 @@ export const resendVerification = async (
 ): Promise<void> => {
   try {
     const { email } = req.body ?? {};
-    if (typeof email !== "string" || !email.trim()) {
+    if (typeof email !== "string" || !isValidEmailAddress(email.trim())) {
       res.status(400).json({
         success: false,
         message: "A valid email address is required",
@@ -253,6 +254,7 @@ export const register = async (
 
     if (
       typeof email !== "string" ||
+      !isValidEmailAddress(email.trim()) ||
       typeof password !== "string" ||
       (name !== undefined && typeof name !== "string")
     ) {

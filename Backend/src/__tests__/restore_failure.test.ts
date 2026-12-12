@@ -901,6 +901,7 @@ describe("production configuration safeguards", () => {
     ["one trusted proxy hop", (value: string) => value.replace("TRUST_PROXY_HOPS=2", "TRUST_PROXY_HOPS=1")],
     ["unencrypted database", (value: string) => value.replace("?sslmode=verify-full", "")],
     ["non-TLS Redis", (value: string) => value.replace("rediss://", "redis://")],
+    ["missing Redis credentials", (value: string) => value.replace("rediss://appuser:redis-91f43fc72a6e4a1f@", "rediss://@")],
     ["missing S3 credentials", (value: string) => value.replace(/^S3_SECRET_ACCESS_KEY=.*\n/m, "")],
   ])("rejects unsafe production settings: %s", (_name, mutate) => {
     const result = runProductionCheck(mutate(validProductionEnvironment()));

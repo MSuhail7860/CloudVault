@@ -223,6 +223,34 @@ class ProductionConfigValidatorTests(unittest.TestCase):
             self._run_validation(env)
         self.assertIn("REDIS_URL must use TLS, authentication, and a non-local production endpoint", str(ctx.exception))
 
+    def test_authenticated_tls_redis_url_passes(self) -> None:
+        env = dict(self.synthetic_env)
+        env["REDIS_URL"] = "rediss://default:StrongSynthPass_Redis99@redis.domain.org:6380/0"
+        self._run_validation(env)
+
+    def test_authenticated_plaintext_redis_url_rejected(self) -> None:
+        env = dict(self.synthetic_env)
+        env["REDIS_URL"] = "redis://default:StrongSynthPass_Redis99@redis.domain.org:6379/0"
+        with self.assertRaises(ValueError) as ctx:
+            self._run_validation(env)
+        self.assertIn(
+            "REDIS_URL must use TLS, authentication, and a non-local production endpoint",
+            str(ctx.exception),
+        )
+
+    def test_redis_url_missing_credentials_or_malformed_url_fails(self) -> None:
+        for redis_url in [
+            "redis://redis.domain.org:6379/0",
+            "redis://:replace-me@redis.domain.org:6379/0",
+            "redis://default:secret@redis.domain.org:not-a-port/0",
+            "ftp://default:secret@redis.domain.org:6379/0",
+        ]:
+            env = dict(self.synthetic_env)
+            env["REDIS_URL"] = redis_url
+            with self.assertRaises(ValueError) as ctx:
+                self._run_validation(env)
+            self.assertIn("REDIS_URL", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

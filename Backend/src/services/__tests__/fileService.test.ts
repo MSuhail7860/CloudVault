@@ -382,7 +382,9 @@ describe("uploadFile", () => {
 
 describe("listFiles", () => {
   it("lists active files and converts BigInt sizes to strings", async () => {
-    vi.mocked(db.file.findMany).mockResolvedValue([activeFile] as never);
+    vi.mocked(db.file.findMany).mockResolvedValue([
+      { ...activeFile, processingStatus: "COMPLETED" },
+    ] as never);
     vi.mocked(db.file.count).mockResolvedValue(1);
 
     const result = await listFiles({ ownerId });
@@ -397,6 +399,7 @@ describe("listFiles", () => {
     );
 
     expect(result.items[0]!.size).toBe("1024");
+    expect(result.items[0]!.processingStatus).toBe("COMPLETED");
     expect(result.pagination).toEqual({
       page: 1,
       limit: 100,

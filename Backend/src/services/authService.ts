@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { prisma } from "../config/database.js";
 import { hashToken } from "../utils/tokenHash.js";
 import { AppError } from "../utils/AppError.js";
+import { isValidEmailAddress } from "../utils/emailAddress.js";
 import { withActiveAccountLock } from "./accountLifecycleService.js";
 import { sendVerificationEmail } from "./emailService.js";
 
@@ -31,6 +32,9 @@ export const registerUser = async (
   name?: string
 ) => {
   const normalizedEmail = email.trim().toLowerCase();
+  if (!isValidEmailAddress(normalizedEmail)) {
+    throw new AppError("A valid email address is required", 400);
+  }
   if (password.length < 8) {
     throw new AppError("Password must contain at least 8 characters", 400);
   }
@@ -497,6 +501,9 @@ const issueEmailVerification = async (
 
 export const resendEmailVerification = async (email: string): Promise<void> => {
   const normalizedEmail = email.trim().toLowerCase();
+  if (!isValidEmailAddress(normalizedEmail)) {
+    throw new AppError("A valid email address is required", 400);
+  }
   const user = await prisma.user.findUnique({
     where: { email: normalizedEmail },
     select: {

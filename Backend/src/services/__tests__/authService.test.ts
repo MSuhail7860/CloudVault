@@ -112,6 +112,15 @@ describe("Auth service", () => {
   });
 
   describe("registerUser", () => {
+    it("rejects malformed email addresses before hashing or database access", async () => {
+      await expect(
+        registerUser("not-an-email", "password123"),
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      expect(mocks.hashPassword).not.toHaveBeenCalled();
+      expect(mocks.findUniqueUser).not.toHaveBeenCalled();
+    });
+
     it("normalizes email, hashes the password, and creates a user", async () => {
       const createdUser = {
         id: "user-123",

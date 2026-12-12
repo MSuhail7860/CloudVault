@@ -196,6 +196,32 @@ def validate_nginx(path: Path) -> None:
         fail("Frontend Nginx must define a safe forwarded-protocol fallback.")
 
 
+def validate_redis_url(raw_url: str) -> None:
+    try:
+        redis_url = urlsplit(raw_url)
+        port = redis_url.port
+    except (ValueError, UnicodeError):
+        fail("REDIS_URL is malformed.")
+
+    if (
+        redis_url.scheme != "rediss"
+        or not redis_url.hostname
+        or redis_url.hostname.lower() in LOCAL_HOSTS
+        or redis_url.hostname.lower().endswith(RESERVED_HOST_SUFFIXES)
+        or not redis_url.password
+        or redis_url.password.lower() in PLACEHOLDER_VALUES
+        or redis_url.query
+        or redis_url.fragment
+        or port is None
+        or port < 1
+        or port > 65535
+        or not re.fullmatch(r"/(?:[0-9]+)?", redis_url.path)
+    ):
+        fail(
+            "REDIS_URL must use TLS, authentication, and a non-local production endpoint."
+        )
+
+
 def validate(args: argparse.Namespace) -> None:
     values = read_environment(Path(args.env_file))
     validate_compose(Path(args.compose_file))
@@ -265,16 +291,7 @@ def validate(args: argparse.Namespace) -> None:
     ):
         fail("DATABASE_URL_UNPOOLED must target production-compatible PostgreSQL with TLS enabled.")
 
-    redis_url = urlsplit(required(values, "REDIS_URL"))
-    if (
-        redis_url.scheme != "rediss"
-        or not redis_url.hostname
-        or redis_url.hostname.lower() in LOCAL_HOSTS
-        or redis_url.hostname.lower().endswith(RESERVED_HOST_SUFFIXES)
-        or not redis_url.password
-        or redis_url.password.lower() in PLACEHOLDER_VALUES
-    ):
-        fail("REDIS_URL must use TLS, authentication, and a non-local production endpoint.")
+    validate_redis_url(required(values, "REDIS_URL"))
     if required(values, "REDIS_ENABLED").lower() not in {"true", "1", "yes"}:
         fail("REDIS_ENABLED must be true for production queue processing.")
 
